@@ -11,7 +11,7 @@ tags:
 ## 准备文件
 
 * 官网下载ISO镜像：<https://iso.kylinos.cn/web_pungi/download/cdn/5aVgLwmAlH4Y6CD3uIXP01noizhS8xGE/Kylin-Desktop-V10-SP1-2403-Release-20240506-loongarch64.iso> 可以到官网找更新版本
-* 龙芯用的QEMU附件：https://github.com/loongson/Firmware/blob/SubmitMultiArch/LoongArchVirtMachine/QEMU_EFI.fd
+* 龙芯用的QEMU附件：<https://github.com/loongson/Firmware/blob/SubmitMultiArch/LoongArchVirtMachine/QEMU_EFI.fd>
 * 支持Loongarch64的最新版QEMU：<https://qemu.weilnetz.de/w64/qemu-w64-setup-20260422.exe>
 
 
