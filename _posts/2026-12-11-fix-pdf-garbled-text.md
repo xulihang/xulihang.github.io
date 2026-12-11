@@ -44,6 +44,22 @@ ToUnicode: no
 
 不是解析器有 bug，是文件里根本没有“这个字形对应哪个 Unicode”的信息。
 
+## ToUnicode 存在，但内容是错的
+
+还有一种更隐蔽的情况：字体有 `ToUnicode`，但表里写的是错的。
+
+pdf.js 的 `bad.pdf` 就是这种。它是一篇用方正书版排版的医学论文，字体同样含 `FzBookMaker`。打开看 `ToUnicode`：
+
+```text
+<21><23><0021>     ← 汉字字形被映射成 ! " #
+<2a><2a><f8ff>     ← 映射到私有区
+<2d><2d><00a3>     ← 映射成 £
+```
+
+所以 PDFBox、PyMuPDF 提取出来的不是 `!"#` 那种“无映射”的乱码，而是一串看起来像正常字符、但语义完全不对的内容。按“有没有 ToUnicode”来判断，这类文件会被漏掉。
+
+处理办法是**强制重建**：不信任原有 `ToUnicode`，把所有字形重新匹配一遍。后面代码里的 `setForceRepair(true)` 就是干这个的。
+
 ## WPS 的“乱码纠正”是怎么回事
 
 WPS 的乱码纠正大体上不是只改 `ToUnicode`，而是：复制时拿到字符码，取对应字形，然后拿字形去字库里反查 Unicode。
@@ -62,7 +78,7 @@ WPS 的乱码纠正大体上不是只改 `ToUnicode`，而是：复制时拿到�
 
 1. 遍历页面和嵌套的 Form XObject，收集所有字体；
 2. 用 `PDFTextStripper` 收集每个字体实际用到的字符码；
-3. 判断字体是否乱码：没有 `ToUnicode`、映射到 PUA、或者映射成 `G21`、`cid05505` 这类私有名字；
+3. 判断字体是否乱码：没有 `ToUnicode`、映射到 PUA、或者映射成 `G21`、`cid05505` 这类私有名字；如果 `ToUnicode` 存在但内容错误，则走强制重建；
 4. 对每个字形，用 PDFBox 取轮廓：
 
    ```java
@@ -85,6 +101,9 @@ options.addReferenceFont(new File("C:/Windows/Fonts/simsun.ttc"));
 options.addReferenceFont(new File("C:/Windows/Fonts/times.ttf"));
 options.addReferenceFont(new File("C:/Windows/Fonts/timesbd.ttf"));
 
+// 仅当 ToUnicode 存在但内容错误时（如 bad.pdf）
+// options.setForceRepair(true);
+
 GarbledTextFixer.Result result =
         GarbledTextFixer.repair(document, options);
 document.save("fixed.pdf");
@@ -96,6 +115,10 @@ B4J 里则是：
 ```vb
 Dim report As String = PDFBox1.RepairGarbledTextWithOverrides( _
     "fixed.pdf", fonts, "overrides.txt")
+
+' ToUnicode 存在但内容错误时
+Dim report2 As String = PDFBox1.RepairGarbledTextForce( _
+    "fixed.pdf", fonts)
 ```
 
 ## 自动 + 校正字典
@@ -138,6 +161,41 @@ YHZIZA+FzBookMaker0DlFont0#f6e1a2f2#0x2b=s
 
 整份 30 页的文档加上 5074 条校正字典后，28 页和手工修复版逐字一致，另外 2 页多了一个公式根号附近的字形映射，再加一条 override 就能去掉。
 
+## 另一个测试：bad.pdf
+
+`bad.pdf` 是 pdf.js 的一个旧附件，4 页，一篇《山东医药》的医学论文，字体同样来自方正书版，但 `ToUnicode` 是错的。
+
+强制重建的结果：
+
+```text
+pages: 4
+fonts scanned: 60, garbled: 60, repaired: 60
+codes used: 1556, mapped: 1550, low confidence: 58
+time: 约 16 s
+```
+
+页面渲染和原文件逐像素一致（最大差值 0）。修复后的正文已经可读：
+
+```text
+桡骨远端骨折治疗的研究进展
+
+戚晓阳1,陈志达2,吴进2,陈一心1
+(1 南京医科大学鼓楼临床医学院,南京210008;2 厦门大学附属东南医院)
+
+摘要:桡骨远端骨折是临床上最常见的上肢骨折,目前该类骨折的最佳治疗方式仍存在争议。
+桡骨远端骨折的治疗包括保守及手术治疗,保守治疗指手法复位联合石膏外固定,手术治疗包括
+经皮克氏针闭合复位术%外固定支架固定术%钢板螺钉内固定术...
+```
+
+剩下的问题主要是标点和符号：
+
+* 中文顿号 `、`、逗号 `，` 有一部分被识别成 `%`；
+* 带圈数字 ①②③ 被识别成 `山`、`"`、`#`；
+* 大小写，比如 `AAOS` → `aa0s`，`X线` → `x线`；
+* 个别汉字有误。
+
+这类残留和前面的标准 PDF 一样，可以用校正字典补齐。也就是说，**“强制重建”解决的是“有假 ToUnicode”的检测问题，标点/符号的形近歧义仍然存在。**
+
 ## 有原始字体是不是就 100%
 
 接近，但不能保证。
@@ -163,8 +221,8 @@ YHZIZA+FzBookMaker0DlFont0#f6e1a2f2#0x2b=s
 
 能找公开样例的地方：
 
-* GB/T 39725-2020《信息安全技术 健康医疗数据安全指南》——MinerU 的 issue 里有作为复现文件的公开附件；
-* pdf.js 的 `bad.pdf`——早期 pdf.js 渲染问题附件，PDFBOX-3874 里也确认同类字体；
+* [GB/T 39725-2020《信息安全技术 健康医疗数据安全指南》](https://github.com/user-attachments/files/26529657/GBT.39725-2020.pdf)——MinerU 的 issue 里有作为复现文件的公开附件；
+* [pdf.js 的 bad.pdf](https://github.com/mozilla/pdf.js/files/1145277/bad.pdf)——早期 pdf.js 渲染问题附件，PDFBOX-3874 里也确认同类字体，本文第二个测试用的就是它；
 * 同系列的 GB/T 150.2/150.3/150.4-2024，大概率也是同一套排版流程；
 * 很多用方正书版排版的中文期刊、图书 PDF。
 
@@ -173,7 +231,9 @@ YHZIZA+FzBookMaker0DlFont0#f6e1a2f2#0x2b=s
 ## 参考
 
 * [MinerU issue #4742](https://github.com/opendatalab/MinerU/issues/4742)
+* [GB/T 39725-2020 复现附件](https://github.com/user-attachments/files/26529657/GBT.39725-2020.pdf)
 * [pdf.js issue #8644](https://github.com/mozilla/pdf.js/issues/8644)
+* [pdf.js bad.pdf](https://github.com/mozilla/pdf.js/files/1145277/bad.pdf)
 * [PDFBOX-3874](https://issues.apache.org/jira/browse/PDFBOX-3874)
 * [WPS: Fix PDF text becoming gibberish when copied and pasted](https://www.wps.com/office-quick-solution/pdf-troubleshooting/how-to-fix-pdf-text-becoming-gibberish-when-copied-and-pasted/)
 * [方正书版文件转 PDF 文档两种常用方法使用中应注意的问题](https://www.cjstp.cn/CN/PDF/4561)
