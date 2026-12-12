@@ -254,6 +254,10 @@ time: 约 16 s
 
 所以“方正书版 = 一定乱码”不准确。新版书版或调整过导出设置的文件可以正常复制；问题主要集中在旧版本、PS → PDF 流程，以及使用了特殊符号/公式字体的页面。
 
+## 修复软件
+
+计算机辅助图片翻译软件[ImageTrans](https://www.basiccat.org/zh/imagetrans/)已经集成了基于字形匹配的乱码修复功能。
+
 ## 参考
 
 * [MinerU issue #4742](https://github.com/opendatalab/MinerU/issues/4742)
